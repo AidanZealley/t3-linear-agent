@@ -27,6 +27,16 @@ export type Connection = {
   ): Promise<T3Tools[K]["output"]>;
   close(): Promise<void>;
 };
+
+// Keep the bridge operation names stable for persisted delivery intents.
+const groupedTools = {
+  t3_pending_request_list: { name: "t3_pending_request", action: "list" },
+  t3_pending_request_read: { name: "t3_pending_request", action: "read" },
+  t3_pending_request_respond: { name: "t3_pending_request", action: "respond" },
+  t3_queue_list: { name: "t3_queue", action: "list" },
+  t3_queue_cancel: { name: "t3_queue", action: "cancel" },
+} satisfies Partial<Record<keyof T3Tools, { name: string; action: string }>>;
+
 export async function connectMcp(credential: Credential): Promise<Connection> {
   const client = new Client({ name: "t3-linear-agent", version: "0.1.0" });
   const transport = new StreamableHTTPClientTransport(
@@ -35,10 +45,16 @@ export async function connectMcp(credential: Credential): Promise<Connection> {
       requestInit: { headers: { Authorization: `Bearer ${credential.token}` } },
     },
   );
+  const available = new Set<string>();
   try {
     await client.connect(transport, { timeout: 15_000 });
     // listTools installs the SDK's output-schema validators.
-    await client.listTools();
+    let cursor: string | undefined;
+    do {
+      const page = await client.listTools({ cursor });
+      for (const tool of page.tools) available.add(tool.name);
+      cursor = page.nextCursor;
+    } while (cursor);
   } catch {
     await client.close().catch(() => {});
     throw new Error(
@@ -47,8 +63,14 @@ export async function connectMcp(credential: Credential): Promise<Connection> {
   }
   return {
     async call<K extends keyof T3Tools>(tool: K, input: T3Tools[K]["input"]) {
+      const grouped = Object.hasOwn(groupedTools, tool)
+        ? groupedTools[tool as keyof typeof groupedTools]
+        : undefined;
+      const useGrouped = grouped && available.has(grouped.name);
       const result = await client.callTool(
-        { name: tool, arguments: input },
+        useGrouped
+          ? { name: grouped.name, arguments: { ...input, action: grouped.action } }
+          : { name: tool, arguments: input },
         undefined,
         { timeout: 30_000 },
       );

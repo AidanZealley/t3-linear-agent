@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { connectMcp } from "../../src/t3/client.ts";
 
-test("standard MCP transport initializes, validates outputs and preserves stable send IDs across reconnect", async (t) => {
+test("MCP transport supports grouped question tools and preserves stable send IDs across reconnect", async (t) => {
   const messages = new Map<
     string,
     {
@@ -86,6 +86,11 @@ test("standard MCP transport initializes, validates outputs and preserves stable
         return { content: [], structuredContent: output };
       },
     );
+    server.registerTool(
+      "t3_pending_request",
+      { inputSchema: { action: z.literal("list"), threadId: z.literal("thread") } },
+      async () => ({ content: [], structuredContent: { requestIds: ["question"] } }),
+    );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -124,6 +129,10 @@ test("standard MCP transport initializes, validates outputs and preserves stable
     message: "harmless task",
     clientRequestId: "persisted-key",
   };
+  assert.deepEqual(
+    await first.call("t3_pending_request_list", { threadId: input.threadId }),
+    { requestIds: ["question"] },
+  );
   const accepted = await first.call("t3_thread_send", input);
   assert.deepEqual(await first.call("t3_thread_send", input), accepted);
   await first.close();
